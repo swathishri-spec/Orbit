@@ -465,6 +465,16 @@ test("focus and blockers are scoped to each assignment and authorized team", asy
   });
   assert.equal(taylorBlocker.status, 201);
 
+  const samMapTask = (await request("/tasks", { cookie: sam })).payload.find((task) => task.id === sharedTaskId);
+  const taylorMapTask = (await request("/tasks", { cookie: taylor })).payload.find((task) => task.id === sharedTaskId);
+  const leadMapTask = (await request("/tasks", { cookie: lead })).payload.find((task) => task.id === sharedTaskId);
+  const leadFilteredMapTask = (await request(`/tasks?employeeId=${samId}`, { cookie: lead })).payload
+    .find((task) => task.id === sharedTaskId);
+  assert.equal(samMapTask.open_blocker_count, 1);
+  assert.equal(taylorMapTask.open_blocker_count, 1);
+  assert.equal(leadMapTask.open_blocker_count, 2);
+  assert.equal(leadFilteredMapTask.open_blocker_count, 2);
+
   const samTaskDetail = await request(`/tasks/${sharedTaskId}`, { cookie: sam });
   const taylorTaskDetail = await request(`/tasks/${sharedTaskId}`, { cookie: taylor });
   assert.deepEqual(samTaskDetail.payload.blockers.map((blocker) => blocker.id), [samBlocker.payload.id]);

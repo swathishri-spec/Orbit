@@ -1,0 +1,239 @@
+# Orbit — Project Documentation
+
+## What this project is
+
+Orbit is a role-based team task-management workspace. It lets an administrator set up an organisation, Team Leads plan and oversee work, and employees carry out assigned tasks through a controlled review process.
+
+The application uses a React + Vite frontend, an Express API, and PostgreSQL. Every view (table, board, calendar, list, dashboard, and personal tasks) uses the same task data.
+
+## Completed functionality
+
+- Secure sign-in with server-side, HTTP-only session cookies.
+- Three roles: Administrator, Team Lead, and Employee.
+- Departments, teams, reporting leads, employee accounts, and team membership.
+- Projects and tasks, including parent tasks and subtasks.
+- Multiple assignees per task, each with independent status and progress.
+- Task table, Kanban board, monthly calendar, and list views.
+- Task details with instructions, deliverables, assignees, comments, attachments, time entries, review decisions, and activity history.
+- Employee progress updates, submission for review, Team Lead approval, and change-request workflow.
+- Employee blockers and a manager-facing blocker radar.
+- Focus Today ranking for employees, based on status, priority, and deadline.
+- Notifications for assignments, reassignments, submissions, and reviews.
+- Optional local-Ollama AI assistant that turns a written brief into editable task drafts.
+- Configurable workflow transitions while protecting the required review path.
+- PostgreSQL migrations, automated integration tests, and a production build command.
+
+## Roles and permissions
+
+| Role | What they can do |
+| --- | --- |
+| Administrator | Set up departments, teams, Team Leads, and employees; view all workspace data; create/manage projects and tasks; resolve blockers; configure optional workflow transitions. |
+| Team Lead | Work only with teams they lead; create projects and tasks; assign/reassign team members; view workload, blockers, and updates; review submissions by approving work or requesting changes. |
+| Employee | See only assigned tasks; update own progress; add comments, attachments, and time entries; raise/resolve own blocker; submit work for review. |
+
+## First-time setup
+
+### Requirements
+
+- Node.js **20.19+** or **22.12+**
+- A reachable PostgreSQL database
+- Optional: Ollama, only for the “Create from brief” feature
+
+### Configure and run
+
+1. Install packages:
+
+   ```powershell
+   npm install
+   ```
+
+2. Copy `.env.example` to `.env` and set a real PostgreSQL connection string:
+
+   ```dotenv
+   DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
+   PORT=3000
+   ```
+
+3. Create the first administrator. This is only allowed while the `users` table is empty:
+
+   ```powershell
+   npm run create-admin
+   ```
+
+4. Start the web app and API together:
+
+   ```powershell
+   npm run dev
+   ```
+
+5. Open the Vite address shown in the terminal, normally `http://127.0.0.1:5173`, and sign in with the administrator account.
+
+On startup, the API automatically applies every numbered SQL migration in `database/migrations` and records it in `schema_migrations`. It does not add real users or sample data in normal use.
+
+### Production-style run
+
+```powershell
+npm run build
+npm start
+```
+
+The API serves the built frontend and listens on `PORT` (default `3000`).
+
+## How to use Orbit
+
+### 1. Administrator: build the organisation
+
+1. Sign in and open **Organization**.
+2. Add one or more **Departments**.
+3. Create Team Lead accounts, then create a **Team** by choosing its department and Team Lead.
+4. Add employee accounts and place each employee in a team with a reporting lead.
+5. Create a project from **Projects** or the top navigation, then create tasks for that project.
+
+Departments cannot be deleted while they contain teams. A project cannot be deleted while it still has tasks.
+
+### 2. Team Lead: plan and allocate work
+
+1. Open **Projects** and select **New project**. Choose a team, name the project, and optionally add a description.
+2. Open **Tasks** and select **New task**.
+3. Choose a team and optional project; enter the title, instructions, deliverables, priority, dates, estimated hours, and one or more assignees.
+4. Open a task to reassign people when needed. Only members of that task’s team can be selected.
+
+Team Leads can use task filters and switch between **Table**, **Board**, **Calendar**, and **List** views. The Team page shows workload and active assignments. The dashboard’s **Blocker Radar** surfaces open blockers and assignments with no recent assignee activity.
+
+### 3. Employee: complete an assigned task
+
+1. Open **My Tasks**, or select a task from **My Focus Today** on the Overview page.
+2. In the task drawer, read its instructions and deliverables.
+3. Use **Your progress** to record progress (up to 99%) and add an update comment if useful.
+4. Add discussion comments, upload supporting files, and log time in minutes as needed.
+5. When the task is ready, select **Submit for review**.
+
+Employees cannot approve their own work or create/reassign tasks. They only see their own assignments and their own status/progress on multi-assignee tasks.
+
+### 4. Team Lead: review work
+
+1. Open a task that has an assignee in **In Review**.
+2. In **Review submission**, enter feedback.
+3. Select **Approve work** or **Request changes**.
+
+Requested changes return the employee to the work cycle. Approved work is subsequently marked **Completed** through the Team Lead workflow. A multi-assignee task is complete only when every assignee has been approved.
+
+### 5. Raise and resolve blockers
+
+An employee opens their assigned task and uses **Blocker** to select a reason:
+
+- Unclear brief
+- Waiting on someone
+- Technical issue
+- Other (requires a note)
+
+Only one open blocker is permitted per employee per task. The employee can mark it resolved, while a Team Lead or Administrator can resolve visible blockers from the dashboard with an optional resolution note. Open blockers are excluded from the employee’s Focus Today list.
+
+### 6. Use Focus Today and Mission Orbit
+
+The employee Overview shows up to three personal focus tasks. Ranking considers changes requested, overdue/due-soon dates, and priority, using the Asia/Kolkata calendar day. Completed, in-review, approved, and blocked assignments are excluded.
+
+The Mission Orbit visual on the Overview maps unfinished work by urgency. Select a task planet for a preview, use **View task** to open it, or switch to its accessible list view. The map key explains the visual status, priority, and due-date indicators.
+
+### 7. Create tasks from a brief (optional local AI)
+
+This feature is available to Administrators and Team Leads from **Tasks → Create from brief**.
+
+1. Install and start Ollama yourself. The application does not download models automatically:
+
+   ```powershell
+   ollama pull qwen2.5:3b
+   ```
+
+2. Add the local AI settings to `.env` (the defaults below are also in `.env.example`):
+
+   ```dotenv
+   OLLAMA_URL=http://127.0.0.1:11434
+   OLLAMA_MODEL=qwen2.5:3b
+   BRIEF_PLAN_TIMEOUT_MS=90000
+   ```
+
+3. Choose a team and optional project, enter a brief of at least 20 characters, then select **Generate plan**.
+4. Review and edit each draft, deadline, priority, deliverable, clarification, assignee, and subtask before saving.
+5. Select the drafts to keep and choose **Create tasks**.
+
+The assistant makes drafts only; nothing is saved until confirmation. It is local-only, supports briefs up to 10,000 characters, generates at most 12 tasks and 8 subtasks per task, and uses loopback-only AI URLs. Manual task creation still works when Ollama is unavailable.
+
+## Task lifecycle
+
+```text
+To Do → In Progress → In Review → Approved → Completed
+                     ↓
+             Changes Requested → In Progress or In Review
+```
+
+- Employees make progress and submit tasks for review.
+- Team Leads request changes or approve submitted work.
+- The Administrator can configure optional transitions in **Organization → Status workflow**, but cannot remove the protected submission-and-review route.
+- Every status transition and review decision is stored in task history.
+
+## Dashboard and notifications
+
+The Overview dashboard includes current priorities, project progress, workload/statistics, the task journey, recent activity, and notifications. Employees see **My Focus Today**; managers see team priorities, the project hub, blocker radar, and stale-update checks.
+
+`NO_RECENT_UPDATES_DAYS` sets the inactivity threshold for manager alerts (default: `3`). An assignee’s activity is updated from assignment history, their comments, time entries, attachments, and progress/status actions.
+
+Select the bell in the header to read notifications. Opening a notification marks it as read and opens its related task where applicable.
+
+## Files and data
+
+- Attachments: maximum **10 MB per file**, up to **5 files per upload**. Stored in `data/uploads` by default; set `UPLOADS_PATH` to change that directory.
+- IDs: users, projects, tasks, and time entries use stable UUIDs.
+- Database: PostgreSQL is required. A legacy `data/tasks.sqlite` file is not used.
+- Privacy: the project has no keyboard, mouse, idle-time, screenshot, or application monitoring.
+
+## API overview
+
+All API routes start with `/api` and use the signed-in session cookie.
+
+| Area | Main routes |
+| --- | --- |
+| Authentication | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
+| Organisation | `GET /organization`, `POST /departments`, `POST /teams`, `POST /users` |
+| Work planning | `GET/POST /projects`, `GET/POST /tasks`, `POST /brief-plans/generate`, `POST /tasks/brief-batch` |
+| Task work | `PATCH /tasks/:taskId`, `PUT /tasks/:taskId/assignees`, `POST /tasks/:taskId/progress`, `POST /tasks/:taskId/submit` |
+| Collaboration | `POST /tasks/:taskId/comments`, `POST /tasks/:taskId/attachments`, `GET /tasks/:taskId/history` |
+| Review and blockers | `POST /tasks/:taskId/reviews`, `POST /tasks/:taskId/blockers`, `PATCH /blockers/:blockerId/resolve` |
+| Reporting | `GET /dashboard`, `GET/POST /time-entries`, `GET /notifications` |
+| Workflow | `GET/PUT /workflow` (Administrator only) |
+
+The health endpoint is `GET /api/health`.
+
+## Verification and development commands
+
+```powershell
+npm test
+npm run build
+```
+
+The integration test suite needs `DATABASE_URL`. It creates an isolated PostgreSQL schema, exercises Administrator, Team Lead, and Employee permissions and workflow, then cleans up that test schema and test uploads.
+
+Useful commands:
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Run frontend and API with file watching. |
+| `npm run dev:api` | Run only the API. |
+| `npm run dev:web` | Run only Vite. |
+| `npm run build` | Create the production frontend bundle. |
+| `npm start` | Run the production API/frontend server. |
+| `npm run create-admin` | Interactively create the initial admin for an empty database. |
+| `npm test` | Run automated tests. |
+
+## Environment variables
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | PostgreSQL connection string. |
+| `PORT` | No | API port; defaults to `3000`. |
+| `UPLOADS_PATH` | No | Attachment storage location; defaults to `data/uploads`. |
+| `NO_RECENT_UPDATES_DAYS` | No | Days before an assignment is flagged as inactive; defaults to `3`. |
+| `OLLAMA_URL` | Only for AI briefs | Local Ollama URL, such as `http://127.0.0.1:11434`. |
+| `OLLAMA_MODEL` | Only for AI briefs | Installed Ollama model, such as `qwen2.5:3b`. |
+| `BRIEF_PLAN_TIMEOUT_MS` | Only for AI briefs | Planner timeout; valid range is 10,000–180,000 ms. |
+

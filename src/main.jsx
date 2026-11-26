@@ -1,21 +1,10 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { MissionOrbit, MissionOrbitBackground } from "./HeroMotion.jsx";
 import "./style.css";
 
 const statusNames = ["To Do", "In Progress", "In Review", "Changes Requested", "Approved", "Completed"];
 const priorities = ["Low", "Medium", "High", "Urgent"];
-const heroFlowPaths = [
-  "M-50 260C190 30 380 20 540 240s300 270 520 80 310-140 450-80",
-  "M-40 320C180 95 390 80 560 285s285 255 500 75 330-110 440-40",
-  "M-20 380C185 165 410 150 580 330s270 230 480 72 350-70 440-15",
-  "M-20 445C180 235 420 220 602 370s255 210 460 70 375-35 435 10",
-  "M-30 510C180 300 425 295 620 418s240 190 435 75 390 4 435 32",
-  "M-30 575C190 370 445 370 638 470s225 165 420 78 390 35 432 58",
-  "M-40 640C205 445 465 445 660 525s220 145 400 85 400 70 430 84",
-  "M-40 705C220 520 480 520 680 580s220 120 390 92 390 105 420 118",
-  "M-30 770C230 600 500 590 700 640s205 100 380 100 375 140 410 150",
-  "M0 835C260 680 520 670 720 700s210 80 360 112 380 160 420 172",
-];
 const api = async (path, options = {}) => {
   const response = await fetch(`/api${path}`, {
     credentials: "same-origin",
@@ -372,8 +361,8 @@ function App() {
             className={page === item ? "active" : ""} onClick={() => navigatePage(item)}
             data-header-magnetic={page === "Overview" ? "" : undefined}><span className="header-magnetic-content">{item}</span></button>)}
         </nav>
-        {collapsedHeader && <span className="header-section-context" aria-live="polite">
-          {page === "Overview" ? dashboardSections.find((section) => section.id === activeDashboardSection)?.label : heading}
+        {collapsedHeader && page !== "Overview" && <span className="header-section-context" aria-live="polite">
+          {heading}
         </span>}
         <div className="header-actions">
           <button ref={headerMenuButtonRef} type="button" className={`header-menu-toggle ${collapsedHeader ? "is-visible" : ""}`}
@@ -514,6 +503,7 @@ function Dashboard({ user, dashboard, dashboardReady, dashboardError, onRetry, b
   const now = new Date();
   const greeting = now.getHours() < 12 ? "Good morning" : now.getHours() < 18 ? "Good afternoon" : "Good evening";
   const firstName = user.name.split(/\s+/)[0];
+  const orbitDemoMode = import.meta.env.DEV && new URLSearchParams(window.location.search).get("orbitDemo") === "1";
   const priorityOrder = ["Urgent", "High", "Medium", "Low"];
   const priorityTasks = [...tasks].sort((first, second) => {
     const priorityDifference = priorityOrder.indexOf(first.priority) - priorityOrder.indexOf(second.priority);
@@ -554,7 +544,6 @@ function Dashboard({ user, dashboard, dashboardReady, dashboardError, onRetry, b
     const elements = document.querySelectorAll(".dashboard-page .reveal-item:not(.is-visible)");
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       elements.forEach((element) => element.classList.add("is-visible"));
-      heroRef.current?.classList.add("is-inview");
       return undefined;
     }
     const revealObserver = new IntersectionObserver((entries) => {
@@ -566,233 +555,35 @@ function Dashboard({ user, dashboard, dashboardReady, dashboardError, onRetry, b
       });
     }, { threshold: 0.12, rootMargin: "0px 0px -36px 0px" });
     elements.forEach((element) => revealObserver.observe(element));
-    const heroObserver = new IntersectionObserver(([entry]) => {
-      heroRef.current?.classList.toggle("is-inview", entry.isIntersecting);
-    }, { threshold: 0.1 });
-    if (heroRef.current) heroObserver.observe(heroRef.current);
     return () => {
       revealObserver.disconnect();
-      heroObserver.disconnect();
     };
   }, [tasks, dashboard, notifications, projects]);
 
   useEffect(() => {
-    const hero = heroRef.current;
-    if (!hero) return undefined;
+    const steps = Array.from(document.querySelectorAll(".journey-step-anchor"));
+    if (!steps.length) return undefined;
     let frame = 0;
-    const updateFade = () => {
+    const updateActiveStep = () => {
       frame = 0;
-      const progress = Math.min(window.scrollY / Math.max(window.innerHeight * 0.72, 1), 1);
-      hero.style.setProperty("--hero-fade", String(1 - progress));
-      hero.style.setProperty("--hero-shift", `${progress * 24}px`);
-    };
-    const scheduleFade = () => {
-      if (!frame) frame = window.requestAnimationFrame(updateFade);
-    };
-    updateFade();
-    window.addEventListener("scroll", scheduleFade, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", scheduleFade);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, []);
-
-  useEffect(() => {
-    const hero = heroRef.current;
-    if (!hero) return undefined;
-    const svg = hero.querySelector(".hero-flow-lines");
-    const bentMask = hero.querySelector(".hero-bend-mask-circle");
-    const baseMask = hero.querySelector(".hero-base-mask-circle");
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const center = {
-      tiltX: 0, tiltY: 0, orbitX: 0, orbitY: 0, outerX: 0, outerY: 0, innerX: 0, innerY: 0,
-      coreX: 0, coreY: 0, coreTiltX: 0, coreTiltY: 0, coreShineX: 35, coreShineY: 25,
-      dotsX: 0, dotsY: 0, copyX: 0, copyY: 0,
-      pointerX: 50, pointerY: 50, lineX: 720, lineY: 450, lineRadius: 0,
-    };
-    const current = { ...center };
-    const target = { ...center };
-    let intersecting = false;
-    let pointerAttached = false;
-    let frame = 0;
-    let lastPointer = null;
-    const motionKeys = Object.keys(center);
-    const writeMotion = () => {
-      hero.style.setProperty("--hero-orbit-tilt-x", `${current.tiltX}deg`);
-      hero.style.setProperty("--hero-orbit-tilt-y", `${current.tiltY}deg`);
-      hero.style.setProperty("--hero-orbit-x", `${current.orbitX}px`);
-      hero.style.setProperty("--hero-orbit-y", `${current.orbitY}px`);
-      hero.style.setProperty("--hero-outer-x", `${current.outerX}px`);
-      hero.style.setProperty("--hero-outer-y", `${current.outerY}px`);
-      hero.style.setProperty("--hero-inner-x", `${current.innerX}px`);
-      hero.style.setProperty("--hero-inner-y", `${current.innerY}px`);
-      hero.style.setProperty("--hero-core-x", `${current.coreX}px`);
-      hero.style.setProperty("--hero-core-y", `${current.coreY}px`);
-      hero.style.setProperty("--hero-core-tilt-x", `${current.coreTiltX}deg`);
-      hero.style.setProperty("--hero-core-tilt-y", `${current.coreTiltY}deg`);
-      hero.style.setProperty("--hero-core-shine-x", `${current.coreShineX}%`);
-      hero.style.setProperty("--hero-core-shine-y", `${current.coreShineY}%`);
-      hero.style.setProperty("--hero-dots-x", `${current.dotsX}px`);
-      hero.style.setProperty("--hero-dots-y", `${current.dotsY}px`);
-      hero.style.setProperty("--hero-copy-x", `${current.copyX}px`);
-      hero.style.setProperty("--hero-copy-y", `${current.copyY}px`);
-      hero.style.setProperty("--hero-pointer-x", `${current.pointerX}%`);
-      hero.style.setProperty("--hero-pointer-y", `${current.pointerY}%`);
-      bentMask?.setAttribute("cx", String(current.lineX));
-      bentMask?.setAttribute("cy", String(current.lineY));
-      bentMask?.setAttribute("r", String(current.lineRadius));
-      baseMask?.setAttribute("cx", String(current.lineX));
-      baseMask?.setAttribute("cy", String(current.lineY));
-      baseMask?.setAttribute("r", String(current.lineRadius));
-    };
-    const animateMotion = () => {
-      frame = 0;
-      let settling = false;
-      motionKeys.forEach((key) => {
-        const difference = target[key] - current[key];
-        if (Math.abs(difference) < .02) current[key] = target[key];
-        else {
-          current[key] += difference * .14;
-          settling = true;
-        }
+      const activationLine = window.innerHeight * 0.45;
+      let activeIndex = 0;
+      steps.forEach((step, index) => {
+        if (step.getBoundingClientRect().top <= activationLine) activeIndex = index;
       });
-      writeMotion();
-      if (settling) frame = window.requestAnimationFrame(animateMotion);
+      setActiveJourneyStep(activeIndex);
     };
-    const scheduleMotion = () => {
-      if (!frame) frame = window.requestAnimationFrame(animateMotion);
+    const scheduleUpdate = () => {
+      if (!frame) frame = window.requestAnimationFrame(updateActiveStep);
     };
-    const setPointerTarget = (clientX, clientY) => {
-      const bounds = hero.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) return;
-      const x = Math.max(-1, Math.min(1, ((clientX - bounds.left) / bounds.width - .5) * 2));
-      const y = Math.max(-1, Math.min(1, ((clientY - bounds.top) / bounds.height - .5) * 2));
-      const orbit = hero.querySelector(".hero-orbit-art");
-      const orbitX = orbit?.offsetWidth
-        ? Math.max(-1, Math.min(1,
-          (clientX - bounds.left - orbit.offsetLeft - orbit.offsetWidth / 2) / (orbit.offsetWidth / 2)
-        ))
-        : x;
-      const orbitY = orbit?.offsetHeight
-        ? Math.max(-1, Math.min(1,
-          (clientY - bounds.top - orbit.offsetTop - orbit.offsetHeight / 2) / (orbit.offsetHeight / 2)
-        ))
-        : y;
-      target.tiltX = -y * 3;
-      target.tiltY = x * 3;
-      target.orbitX = x * 16;
-      target.orbitY = y * 16;
-      target.outerX = x * 4;
-      target.outerY = y * 4;
-      target.innerX = x * 2;
-      target.innerY = y * 2;
-      target.coreX = x * 4;
-      target.coreY = y * 4;
-      target.coreTiltX = -orbitY * 5;
-      target.coreTiltY = orbitX * 5;
-      target.coreShineX = 35 + orbitX * 24;
-      target.coreShineY = 25 + orbitY * 24;
-      target.dotsX = x * 3;
-      target.dotsY = y * 3;
-      target.copyX = x * 3.5;
-      target.copyY = y * 3.5;
-      target.pointerX = Math.max(0, Math.min(100, ((clientX - bounds.left) / bounds.width) * 100));
-      target.pointerY = Math.max(0, Math.min(100, ((clientY - bounds.top) / bounds.height) * 100));
-      target.lineRadius = 182;
-      if (svg) {
-        const matrix = svg.getScreenCTM();
-        if (matrix) {
-          const point = svg.createSVGPoint();
-          point.x = clientX;
-          point.y = clientY;
-          const viewPoint = point.matrixTransform(matrix.inverse());
-          target.lineX = Math.max(0, Math.min(1440, viewPoint.x));
-          target.lineY = Math.max(0, Math.min(900, viewPoint.y));
-        }
-      }
-      hero.classList.add("pointer-active");
-      scheduleMotion();
-    };
-    const handlePointerMove = (event) => {
-      if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
-      lastPointer = { x: event.clientX, y: event.clientY };
-      setPointerTarget(event.clientX, event.clientY);
-    };
-    const handlePointerLeave = () => {
-      lastPointer = null;
-      hero.classList.remove("pointer-active");
-      Object.assign(target, center);
-      scheduleMotion();
-    };
-    const handleScroll = () => {
-      if (lastPointer) setPointerTarget(lastPointer.x, lastPointer.y);
-    };
-    const attachPointer = () => {
-      if (pointerAttached) return;
-      pointerAttached = true;
-      hero.addEventListener("pointermove", handlePointerMove, { passive: true });
-      hero.addEventListener("pointerleave", handlePointerLeave);
-      hero.addEventListener("pointercancel", handlePointerLeave);
-      window.addEventListener("scroll", handleScroll, { passive: true });
-    };
-    const detachPointer = () => {
-      if (!pointerAttached) return;
-      pointerAttached = false;
-      hero.removeEventListener("pointermove", handlePointerMove);
-      hero.removeEventListener("pointerleave", handlePointerLeave);
-      hero.removeEventListener("pointercancel", handlePointerLeave);
-      window.removeEventListener("scroll", handleScroll);
-    };
-    const resetMotion = () => {
-      detachPointer();
-      if (frame) window.cancelAnimationFrame(frame);
-      frame = 0;
-      lastPointer = null;
-      hero.classList.remove("pointer-active");
-      Object.assign(current, center);
-      Object.assign(target, center);
-      writeMotion();
-    };
-    const syncMotion = () => {
-      const shouldRun = intersecting && !document.hidden && !reducedMotion.matches;
-      hero.classList.toggle("motion-paused", !shouldRun);
-      if (shouldRun) attachPointer();
-      else resetMotion();
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      intersecting = entry.isIntersecting;
-      syncMotion();
-    }, { threshold: 0.02 });
-    const initialBounds = hero.getBoundingClientRect();
-    intersecting = initialBounds.bottom > 0 && initialBounds.top < window.innerHeight;
-    observer.observe(hero);
-    reducedMotion.addEventListener("change", syncMotion);
-    document.addEventListener("visibilitychange", syncMotion);
-    syncMotion();
+    updateActiveStep();
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate);
     return () => {
-      observer.disconnect();
-      reducedMotion.removeEventListener("change", syncMotion);
-      document.removeEventListener("visibilitychange", syncMotion);
-      resetMotion();
-      [
-        "--hero-orbit-tilt-x", "--hero-orbit-tilt-y", "--hero-orbit-x", "--hero-orbit-y",
-        "--hero-outer-x", "--hero-outer-y",
-        "--hero-inner-x", "--hero-inner-y", "--hero-core-x", "--hero-core-y",
-        "--hero-core-tilt-x", "--hero-core-tilt-y", "--hero-core-shine-x", "--hero-core-shine-y", "--hero-dots-x",
-        "--hero-dots-y", "--hero-copy-x", "--hero-copy-y", "--hero-pointer-x", "--hero-pointer-y",
-      ].forEach((property) => hero.style.removeProperty(property));
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      if (frame) window.cancelAnimationFrame(frame);
     };
-  }, []);
-
-  useEffect(() => {
-    const steps = document.querySelectorAll(".journey-step-anchor");
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.filter((entry) => entry.isIntersecting)
-        .sort((first, second) => second.intersectionRatio - first.intersectionRatio)[0];
-      if (visible) setActiveJourneyStep(Number(visible.target.dataset.stepIndex));
-    }, { rootMargin: "-30% 0px -45% 0px", threshold: [0.05, 0.35, 0.7] });
-    steps.forEach((step) => observer.observe(step));
-    return () => observer.disconnect();
   }, [tasks.length, dashboardReady]);
 
   const handleNotification = (item) => {
@@ -808,69 +599,27 @@ function Dashboard({ user, dashboard, dashboardReady, dashboardError, onRetry, b
 
   return <div className="dashboard-page">
     <section ref={heroRef} className="hero-section" id="overview-hero">
-      <svg className="hero-flow-lines" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <defs>
-          <linearGradient id="hero-line-warm" x1="0" x2="1" y1="0" y2="1">
-            <stop offset="0" stopColor="var(--rust-accent)" stopOpacity=".05" /><stop offset=".52" stopColor="var(--rust-bright)" stopOpacity=".7" /><stop offset="1" stopColor="var(--rust-soft)" stopOpacity=".04" />
-          </linearGradient>
-          <radialGradient id="hero-core-glow"><stop stopColor="var(--rust-glow-color)" stopOpacity=".36" /><stop offset="1" stopColor="var(--rust-bg)" stopOpacity="0" /></radialGradient>
-          <radialGradient id="hero-bend-mask-gradient"><stop offset="0" stopColor="white" /><stop offset=".48" stopColor="white" /><stop offset="1" stopColor="black" /></radialGradient>
-          <radialGradient id="hero-base-mask-gradient"><stop offset="0" stopColor="black" /><stop offset=".68" stopColor="black" /><stop offset="1" stopColor="white" /></radialGradient>
-          <filter id="hero-flow-bend" x="-4%" y="-4%" width="108%" height="108%">
-            <feTurbulence type="fractalNoise" baseFrequency=".009 .015" numOctaves="1" seed="7" result="flow-noise" />
-            <feDisplacementMap in="SourceGraphic" in2="flow-noise" scale="6" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-          <mask id="hero-base-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1440" height="900">
-            <rect width="1440" height="900" fill="white" />
-            <circle className="hero-base-mask-circle" cx="720" cy="450" r="0" fill="url(#hero-base-mask-gradient)" />
-          </mask>
-          <mask id="hero-bend-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1440" height="900">
-            <rect width="1440" height="900" fill="black" />
-            <circle className="hero-bend-mask-circle" cx="720" cy="450" r="0" fill="url(#hero-bend-mask-gradient)" />
-          </mask>
-        </defs>
-        <ellipse cx="1010" cy="410" rx="340" ry="310" fill="url(#hero-core-glow)" />
-        <g className="hero-flow-base" mask="url(#hero-base-mask)">
-          {heroFlowPaths.map((path, index) => <path key={`base-${index}`} d={path} />)}
-        </g>
-        <g className="hero-flow-bend" filter="url(#hero-flow-bend)" mask="url(#hero-bend-mask)">
-          {heroFlowPaths.map((path, index) => <path key={`bend-${index}`} d={path} />)}
-        </g>
-        <g className="hero-grid-crosshair">
-          <path d="M0 470H1440M925 0V900" />
-          <path d="M660 470L820 310M660 470L850 610M660 470L470 600M660 470L460 330" />
-        </g>
-      </svg>
-      <div className="hero-orbit-art" aria-hidden="true">
-        <svg className="hero-orbit-connectors" viewBox="0 0 460 460">
-          <g className="hero-orbit-outer-layer">
-            <circle cx="230" cy="230" r="151" />
-            <path d="M230 14V128M230 332V446M14 230H128M332 230H446" />
-          </g>
-          <g className="hero-orbit-inner-layer">
-            <circle cx="230" cy="230" r="103" />
-            <path d="M77 77L149 149M311 311L383 383M383 77L311 149M149 311L77 383" />
-          </g>
-          <g className="hero-orbit-dot-layer">
-            <circle cx="230" cy="14" r="3" /><circle cx="446" cy="230" r="3" /><circle cx="77" cy="383" r="3" />
-          </g>
-        </svg>
-        <div className="hero-orbit-core-layer"><div className="hero-orbit-core"><span>O</span><i /><i /><i /></div></div>
-      </div>
+      <MissionOrbitBackground containerRef={heroRef} />
       <div className="hero-topline"><span className="boxed-label">WORK COMMAND CENTER</span><span className="hero-date">{now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span></div>
-      <div className="hero-copy">
-        <p className="hero-kicker">A CLEAR VIEW OF WHAT MOVES WORK</p>
-        <h1><span>{greeting},</span><br />{firstName}<span className="hero-period">.</span></h1>
-        <p className="hero-encouragement">{encouragement}</p>
-        {dashboardError && <div className="hero-error" role="alert"><span>{dashboardError}</span><button type="button" onClick={onRetry}>Retry</button></div>}
-        <div className="hero-live-counts" aria-label="Live task overview">
-          <div><strong>{dashboardReady ? counts.total ?? 0 : "—"}</strong><span>tasks in view</span></div>
-          <div><strong>{dashboardReady ? counts.due_today ?? 0 : "—"}</strong><span>due today</span></div>
-          <div><strong>{dashboardReady ? counts.overdue ?? 0 : "—"}</strong><span>overdue</span></div>
+      <div className="hero-main">
+        <div className="hero-copy">
+          <p className="hero-kicker">A CLEAR VIEW OF WHAT MOVES WORK</p>
+          <h1><span>{greeting},</span><br />{firstName}<span className="hero-period">.</span></h1>
+          <p className="hero-encouragement">{encouragement}</p>
+          {dashboardError && <div className="hero-error" role="alert"><span>{dashboardError}</span><button type="button" onClick={onRetry}>Retry</button></div>}
+          <div className="hero-lower">
+            <div className="hero-live-counts" aria-label="Live task overview">
+              <div><strong>{dashboardReady ? counts.total ?? 0 : "—"}</strong><span>tasks in view</span></div>
+              <div><strong>{dashboardReady ? counts.due_today ?? 0 : "—"}</strong><span>due today</span></div>
+              <div><strong>{dashboardReady ? counts.overdue ?? 0 : "—"}</strong><span>overdue</span></div>
+            </div>
+            <button type="button" className="hero-skip-link" onClick={() => onJumpSection(isEmployee ? "dashboard-focus" : "dashboard-radar-priorities")}>
+              <span>{isEmployee ? "Skip to My Focus Today" : "Skip to Blocker Radar"}</span><b aria-hidden="true">↓</b>
+            </button>
+          </div>
         </div>
-        <button type="button" className="hero-skip-link" onClick={() => onJumpSection(isEmployee ? "dashboard-focus" : "dashboard-radar-priorities")}>
-          <span>{isEmployee ? "Skip to My Focus Today" : "Skip to Blocker Radar"}</span><b aria-hidden="true">↓</b>
-        </button>
+        <MissionOrbit tasks={tasks} dashboard={dashboard} dashboardReady={dashboardReady} dashboardError={dashboardError}
+          user={user} onOpenTask={onOpenTask} onNavigate={onNavigate} taskPage={taskPage} demoMode={orbitDemoMode} />
       </div>
       <span className="hero-corner hero-corner-tl" aria-hidden="true" /><span className="hero-corner hero-corner-br" aria-hidden="true" />
     </section>

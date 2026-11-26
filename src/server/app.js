@@ -101,15 +101,19 @@ function requireRole(...roles) {
     error: "You do not have permission to perform this action."
   });
 }
-async function taskRow(taskId, employeeId = null) {
+async function taskRow(taskId, employeeId = null, blockerEmployeeId = employeeId) {
+  const taskParameter = blockerEmployeeId ? "$2" : "$1";
+  const blockerEmployeeFilter = blockerEmployeeId ? " AND b.employee_id = $1" : "";
   const row = await get(`SELECT t.*,p.name AS project_name,teams.name AS team_name,
       creators.name AS creator_name,
       (SELECT COUNT(*) FROM task_assignees a WHERE a.task_id = t.id) AS assignee_count,
-      (SELECT COUNT(*) FROM task_assignees a WHERE a.task_id = t.id AND a.status = 'Completed') AS completed_count
+      (SELECT COUNT(*) FROM task_assignees a WHERE a.task_id = t.id AND a.status = 'Completed') AS completed_count,
+      (SELECT COUNT(*) FROM task_blockers b WHERE b.task_id = t.id AND b.resolved_at IS NULL${blockerEmployeeFilter}) AS open_blocker_count
     FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
     JOIN teams ON teams.id = t.team_id JOIN users creators ON creators.id = t.created_by
-    WHERE t.id = $1`, taskId);
+    WHERE t.id = ${taskParameter}`, ...(blockerEmployeeId ? [blockerEmployeeId, taskId] : [taskId]));
   if (!row) return null;
+  row.open_blocker_count = Number(row.open_blocker_count);
   row.assignees = await all(`SELECT u.id,u.name,u.email,a.status,a.progress
     FROM task_assignees a JOIN users u ON u.id = a.employee_id WHERE a.task_id = $1 ORDER BY u.name`, taskId);
   row.status = row.assignees.length && row.completed_count === row.assignees.length ? "Completed" : row.assignees.some(assignee => assignee.status === "In Review") ? "In Review" : row.assignees.some(assignee => assignee.status === "Changes Requested") ? "Changes Requested" : row.assignees.some(assignee => ["In Progress", "Completed"].includes(assignee.status)) ? "In Progress" : "To Do";
@@ -624,7 +628,7 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     const tasks = await Promise.all(rows.map(async ({
       id: taskId
     }) => {
-      const task = await taskRow(taskId, viewerId);
+      const task = await taskRow(taskId, viewerId, req.user.role === "employee" ? req.user.id : null);
       if (viewerId && req.user.role !== "employee") task.status = task.viewer_status;
       return task;
     }));
