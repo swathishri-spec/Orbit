@@ -5,19 +5,22 @@ import { readFile, readdir } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateRuntime } from "./runtime.js";
 const {
   Pool,
   types
 } = pg;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const migrationDirectory = resolve(root, "database", "migrations");
+validateRuntime();
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL must be set to connect to PostgreSQL.");
 }
 types.setTypeParser(20, Number);
 types.setTypeParser(1700, Number);
 export const db = new Pool({
-  connectionString: process.env.DATABASE_URL
+  connectionString: process.env.DATABASE_URL,
+  enableChannelBinding: true,
 });
 const transactionContext = new AsyncLocalStorage();
 const poolQuery = db.query.bind(db);

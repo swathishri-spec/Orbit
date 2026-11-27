@@ -388,6 +388,7 @@ function App() {
             </button>
             {accountMenuOpen && <div ref={accountMenuRef} className="account-menu" id="account-menu">
               <div className="account-menu-profile"><b>{user.name}</b><small>{user.role_label}</small></div>
+              <button type="button" onClick={() => { setAccountMenuOpen(false); setModal("password"); }}>Change password</button>
               <button type="button" onClick={signOut}>Sign out <span aria-hidden="true">↗</span></button>
             </div>}
           </div>
@@ -467,6 +468,7 @@ function App() {
       {modal === "project" && <ProjectForm organization={organization} user={user}
         onClose={() => setModal("")} onSave={(payload) => run(async () => { await api("/projects", json(payload)); setModal(""); })} busy={busy} />}
       {modal === "notifications" && <NotificationPanel notifications={notifications} onClose={() => setModal("")} onOpen={dismissNotification} />}
+      {modal === "password" && <ChangePasswordDialog onClose={() => setModal("")} onSave={(payload) => run(async () => { await api("/auth/password", json(payload)); setModal(""); })} busy={busy} />}
     </div>
   );
 }
@@ -876,7 +878,7 @@ function TaskPage({ user, tasks, projects, employees, filters, setFilters, view,
     <div ref={(element) => { sectionRefs.current.workspace = element; }} className="page-title-row tasks-title-row"><div><div className="eyebrow">{isEmployee ? "PERSONAL WORKSPACE" : "TEAM WORKSPACE"}</div><h1>{isEmployee ? "My Tasks" : "Tasks"}</h1>
       <p>{isEmployee ? "Everything on your plate, all in one place." : "One shared view of the work your team is moving forward."}</p></div>
       <div className="tasks-title-actions"><span className="tasks-title-count">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span>
-        {!isEmployee && <><button className="button button-soft" onClick={onCreateFromBrief}>Create from brief</button>
+        {!isEmployee && <>{user.hosted_demo ? <span className="hosted-demo-note">Create from brief is available locally with Ollama.</span> : <button className="button button-soft" onClick={onCreateFromBrief}>Create from brief</button>}
           <button className="button button-primary" onClick={onCreate}><span>+</span> Create task</button></>}</div></div>
     <nav className="tasks-section-nav" aria-label="Task page sections">
       <span className="tasks-section-nav-label">JUMP TO</span>
@@ -1681,7 +1683,7 @@ function TaskDrawer({ task, user, employees, onClose, onAction, busy }) {
       {employee && <div className="drawer-section"><h3>Log time</h3><div className="time-entry-form"><input type="number" min="1" max="1440" placeholder="Minutes" value={minutes} onChange={(e) => setMinutes(e.target.value)} /><button className="button button-soft" disabled={busy || !minutes} onClick={() => doAction(async () => { await api("/time-entries", json({ taskId: task.id, minutes: Number(minutes) })); setMinutes(""); })}>Log time</button><span>Task time-entry API available</span></div></div>}
       <div className="drawer-section"><h3>Attachments <span>{task.attachments?.length || 0}</span></h3>
         {task.attachments?.map((attachment) => <a className="attachment-row" href={`/api/attachments/${attachment.id}`} key={attachment.id}><span className="attachment-icon">↧</span><span><b>{attachment.filename}</b><small>{attachment.uploader_name} · {(attachment.size / 1024).toFixed(0)} KB</small></span><span>↗</span></a>)}
-        <div className="attachment-upload"><input type="file" multiple onChange={(e) => setFiles(e.target.files)} /><button className="button button-soft" disabled={!files.length || busy} onClick={uploadFiles}>Upload</button></div></div>
+        {user.hosted_demo ? <p className="hosted-demo-note">Uploads are disabled in this hosted demo because storage is temporary.</p> : <div className="attachment-upload"><input type="file" multiple onChange={(e) => setFiles(e.target.files)} /><button className="button button-soft" disabled={!files.length || busy} onClick={uploadFiles}>Upload</button></div>}</div>
       <div className="drawer-section"><h3>Conversation <span>{task.comments?.length || 0}</span></h3>
         {task.comments?.map((item) => <div className="comment-row" key={item.id}><span className="avatar avatar-small">{initials(item.author_name)}</span><div><div className="comment-meta"><b>{item.author_name}</b><small>{new Date(item.created_at).toLocaleString()}</small></div><p>{item.body}</p></div></div>)}
         <div className="comment-compose"><textarea rows="2" placeholder="Write a comment…" value={comment} onChange={(e) => setComment(e.target.value)} /><button className="button button-soft" disabled={!comment.trim() || busy} onClick={saveComment}>Comment</button></div></div>
@@ -1706,6 +1708,24 @@ function NotificationPanel({ notifications, onClose, onOpen }) {
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><section className="notification-panel"><div className="notification-panel-head"><div><div className="eyebrow">YOUR UPDATES</div><h2>Notifications</h2></div><button className="icon-button" onClick={onClose}>×</button></div>
     {notifications.map((item) => <button className={`notification-item ${item.read_at ? "read" : ""}`} key={item.id} onClick={() => onOpen(item)}><span className={`notification-icon ${item.kind}`}>{item.kind === "approved" ? "✓" : item.kind === "review" ? "◷" : "↗"}</span><span><b>{item.message}</b><small>{new Date(item.created_at).toLocaleString()}</small></span>{!item.read_at && <i />}</button>)}
     {!notifications.length && <EmptyState title="All caught up." text="Updates about your work will appear here." />}</section></div>;
+}
+function ChangePasswordDialog({ onClose, onSave, busy }) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const submit = async (event) => {
+    event.preventDefault();
+    if (password !== confirmation) return setError("New passwords do not match.");
+    try { await onSave({ currentPassword, password }); } catch (reason) { setError(reason.message); }
+  };
+  return <Modal title="Change password" subtitle="Your other active sessions will be signed out." onClose={onClose}><form className="stack-form" onSubmit={submit}>
+    {error && <div className="form-error">{error}</div>}
+    <label>Current password<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
+    <label>New password<input type="password" autoComplete="new-password" minLength="10" maxLength="256" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+    <label>Confirm new password<input type="password" autoComplete="new-password" minLength="10" maxLength="256" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required /></label>
+    <div className="modal-actions"><button type="button" className="button button-soft" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={busy}>Save password</button></div>
+  </form></Modal>;
 }
 
 function Modal({ title, subtitle, onClose, children }) {

@@ -7,6 +7,8 @@ import { after, test } from "node:test";
 import pg from "pg";
 
 const { Pool } = pg;
+if (!process.env.TEST_DATABASE_URL) throw new Error("workflow.test.js requires TEST_DATABASE_URL; it never falls back to DATABASE_URL.");
+if (process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL) throw new Error("workflow.test.js must run with DATABASE_URL equal to TEST_DATABASE_URL.");
 process.env.NODE_ENV = "test";
 process.env.DEMO_PASSWORD = "OrbitDemo2026!";
 process.env.NO_RECENT_UPDATES_DAYS = "3";

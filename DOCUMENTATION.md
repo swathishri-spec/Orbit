@@ -237,3 +237,70 @@ Useful commands:
 | `OLLAMA_MODEL` | Only for AI briefs | Installed Ollama model, such as `qwen2.5:3b`. |
 | `BRIEF_PLAN_TIMEOUT_MS` | Only for AI briefs | Planner timeout; valid range is 10,000–180,000 ms. |
 
+## Free hosted demo: Render + Neon
+
+The hosted demo uses one Render **Web Service**. Express serves the Vite `dist` build and the API from that one service. The SPA fallback returns `index.html` for browser refreshes on client-side routes; `/api` routes never fall through to the frontend.
+
+### Required Render settings
+
+| Render field | Value |
+| --- | --- |
+| Runtime | Node |
+| Node version | `22.12.0` (also pinned in `.nvmrc` and `package.json`) |
+| Build command | `npm ci --include=dev && npm run build` |
+| Start command | `npm start` |
+| Health-check path | `/api/health` |
+| Instance count | One |
+
+`--include=dev` is required because Vite is a build dependency. Render supplies `PORT`; the app reads it and binds to `0.0.0.0`.
+
+### Required environment-variable names
+
+Set these in Render's environment-variable UI; never commit their values.
+
+| Name | Value guidance |
+| --- | --- |
+| `NODE_ENV` | Set exactly to `production`. |
+| `HOSTED_DEMO` | Set exactly to `true`. This is the single hosted-demo switch. |
+| `DATABASE_URL` | Neon pooled PostgreSQL URL with `sslmode=verify-full`. |
+| `INITIAL_ADMIN_TOKEN` | Temporary, random, at least 32 characters; remove after the first admin exists. |
+| `NO_RECENT_UPDATES_DAYS` | Optional positive integer; `3` is the default. |
+
+Do not set `NODE_TLS_REJECT_UNAUTHORIZED=0`, an SSL `rejectUnauthorized: false` setting, or `sslmode=no-verify`. The database pool uses node-postgres with channel binding enabled; TLS uses Node's standard CA/hostname validation. Hosted-demo startup rejects a non-Neon URL or a URL without `sslmode=verify-full` before migrations can run.
+
+### Neon setup
+
+1. Create a new Neon project and database dedicated to this demo; do not reuse development, test, or production data.
+2. Copy the pooled connection string from Neon and change/add its query parameter to `sslmode=verify-full`. Store it only as Render's `DATABASE_URL` secret.
+3. Do not add any TLS-disabling environment variable or application configuration.
+4. The first Render start automatically runs every numbered migration exactly once, tracked by `schema_migrations`, then seeds only workflow statuses/rules. Production/demo accounts are never seeded.
+
+### Exact Render sequence
+
+1. Push the reviewed source to a repository yourself; this project does not deploy automatically from your workstation.
+2. In Render, choose **New → Web Service**, connect that repository, select the Node runtime and Free plan, and enter the settings above.
+3. Add all required environment variables before the first deploy. Do not add `TEST_DATABASE_URL`, demo passwords, or Ollama settings.
+4. Deploy. Check `GET /api/health` and open the Render URL. Refresh a non-root application page after signing in to verify SPA routing.
+5. Create a first admin once, over HTTPS, without placing the token in a URL:
+
+   ```powershell
+   $headers = @{ "X-Orbit-Bootstrap-Token" = $env:INITIAL_ADMIN_TOKEN }
+   $body = @{ name = "ADMIN_NAME"; email = "ADMIN_EMAIL"; password = "ADMIN_PASSWORD" } | ConvertTo-Json
+   Invoke-RestMethod -Method Post -Uri "https://YOUR_SERVICE.onrender.com/api/bootstrap/admin" -Headers $headers -ContentType "application/json" -Body $body
+   ```
+
+   Set those PowerShell environment variables in the current terminal rather than writing their values into a command history or source file. The endpoint is unavailable unless the temporary token is configured and the `users` table is empty. It takes an advisory lock, so concurrent requests cannot make two first administrators.
+
+6. Remove `INITIAL_ADMIN_TOKEN` in Render immediately after receiving `{ "ok": true }`, then redeploy or restart. Sign in normally.
+
+### Hosted-demo behavior and account recovery
+
+- Uploading files is disabled because Render's local disk does not provide durable attachment storage. The UI and API both explain this.
+- Create from brief is disabled because it requires a local Ollama service. It remains enabled in local development when Ollama is configured.
+- The account menu includes **Change password**. It requires the current password, enforces the same 10–256-character policy used by account creation, keeps the current session, and revokes other sessions. Password attempts receive a temporary rate limit.
+- There is deliberately no self-service forgotten-password email flow. For a demo, an existing administrator must set a replacement password through a controlled database/admin recovery procedure. Do not reset hashes manually unless you use the same salted scrypt format; a future production version should add verified email reset tokens and delivery.
+
+### Test database rule
+
+`npm test` always runs unit tests. Database integration tests run only when both `DATABASE_URL` and `TEST_DATABASE_URL` are supplied and identify different database origins or database names. The test runner launches the database suite with `DATABASE_URL` set to `TEST_DATABASE_URL`; it never falls back to the primary URL. If that proof is unavailable, integration tests are skipped.
+

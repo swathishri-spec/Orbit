@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { db, id, now } from "./db.js";
 import { rankFocusAssignments } from "./focus.js";
 import { BriefPlannerError, generateBriefTaskPlan, MAX_BRIEF_LENGTH, MAX_BRIEF_SUBTASKS, MAX_BRIEF_TASKS } from "./services/brief-task-planner.js";
+import { hostedDemo } from "./runtime.js";
+import { limitRequests } from "./rate-limit.js";
 function parameterize(sql) {
   let index = 0;
   return sql.replace(/\$\d+/g, () => `$${++index}`);
@@ -35,7 +37,7 @@ const hashPassword = password => {
   return `${salt.toString("hex")}:${scryptSync(password, salt, 64).toString("hex")}`;
 };
 const verifyPassword = (password, stored) => {
-  if (stored.startsWith("plain:")) return password === stored.slice(6);
+  if (stored.startsWith("plain:")) return !hostedDemo && password === stored.slice(6);
   const [saltHex, hashHex] = stored.split(":");
   if (!saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
@@ -59,6 +61,7 @@ function getCookie(req, name) {
   const part = (req.headers.cookie || "").split(";").map(item => item.trim()).find(item => item.startsWith(`${name}=`));
   return part ? decodeURIComponent(part.slice(name.length + 1)) : null;
 }
+const sessionCookieName = () => process.env.NODE_ENV === "production" ? "__Host-orbit_session" : "orbit_session";
 async function notify(recipientId, taskId, kind, message) {
   await run(`INSERT INTO notifications (id,recipient_id,task_id,kind,message,created_at)
     VALUES ($1,$2,$3,$4,$5,$6)`, id(), recipientId, taskId, kind, message, now());
@@ -82,7 +85,7 @@ async function canAccessTask(user, taskId) {
   return Boolean(await get("SELECT 1 FROM task_assignees WHERE task_id = $1 AND employee_id = $2", taskId, user.id));
 }
 async function requireAuth(req, res, next) {
-  const token = getCookie(req, "orbit_session");
+  const token = getCookie(req, sessionCookieName());
   if (!token) return res.status(401).json({
     error: "Sign in to continue."
   });
@@ -322,13 +325,25 @@ async function sendBriefBatchNotifications(idempotencyKey, userId) {
 
 export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
   const app = express();
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "same-origin");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'");
+    next();
+  });
   app.use(express.json({
     limit: "1mb"
   }));
   app.get("/api/health", (_req, res) => res.json({
     ok: true
   }));
-  app.post("/api/auth/login", async (req, res) => {
+  const loginLimit = limitRequests({ scope: "login", max: 8, windowMs: 15 * 60 * 1000, account: (req) => req.body?.email });
+  const passwordLimit = limitRequests({ scope: "password", max: 6, windowMs: 15 * 60 * 1000 });
+  const bootstrapLimit = limitRequests({ scope: "bootstrap", max: 5, windowMs: 60 * 60 * 1000 });
+  app.post("/api/auth/login", loginLimit, async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
     const user = await get("SELECT * FROM users WHERE email = $1", email);
@@ -337,10 +352,13 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
         error: "Email or password is incorrect."
       });
     }
+    if (!hostedDemo && user.password_hash.startsWith("plain:")) {
+      await run("UPDATE users SET password_hash=$1 WHERE id=$2 AND password_hash=$3", hashPassword(password), user.id, user.password_hash);
+    }
     const token = randomBytes(32).toString("hex");
     await run("INSERT INTO sessions (token,user_id,expires_at) VALUES ($1,$2,$3)", token, user.id, new Date(Date.now() + 7 * 86400000).toISOString());
     const secureCookie = process.env.NODE_ENV === "production" ? "; Secure" : "";
-    res.setHeader("Set-Cookie", `orbit_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secureCookie}`);
+    res.setHeader("Set-Cookie", `${sessionCookieName()}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secureCookie}`);
     res.json({
       id: user.id,
       name: user.name,
@@ -350,9 +368,9 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     });
   });
   app.post("/api/auth/logout", async (req, res) => {
-    const token = getCookie(req, "orbit_session");
+    const token = getCookie(req, sessionCookieName());
     if (token) await run("DELETE FROM sessions WHERE token = $1", token);
-    res.setHeader("Set-Cookie", "orbit_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    res.setHeader("Set-Cookie", `${sessionCookieName()}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${process.env.NODE_ENV === "production" ? "; Secure" : ""}`);
     res.json({
       ok: true
     });
@@ -360,10 +378,41 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
   app.get("/api/auth/me", requireAuth, (req, res) => {
     res.json({
       ...req.user,
-      role_label: roleLabels[req.user.role]
+      role_label: roleLabels[req.user.role], hosted_demo: hostedDemo
     });
   });
+  app.post("/api/bootstrap/admin", bootstrapLimit, async (req, res) => {
+    const bootstrapToken = String(req.get("x-orbit-bootstrap-token") || req.body?.token || "");
+    const configuredToken = process.env.INITIAL_ADMIN_TOKEN || "";
+    const tokenMatches = configuredToken.length >= 32 && bootstrapToken.length === configuredToken.length
+      && timingSafeEqual(Buffer.from(bootstrapToken), Buffer.from(configuredToken));
+    const { name, email, password } = req.body || {};
+    if (!tokenMatches || !String(name || "").trim() || !String(email || "").trim() || String(password || "").length < 10 || String(password).length > 256) return res.status(403).json({ error: "Administrator setup is unavailable." });
+    try {
+      await db.transaction(async () => {
+        await run("SELECT pg_advisory_xact_lock(hashtext($1))", "orbit-initial-admin");
+        if (await get("SELECT 1 FROM users LIMIT 1")) throw new Error("bootstrap-disabled");
+        await run("INSERT INTO users (id,name,email,role,password_hash,created_at) VALUES ($1,$2,$3,'admin',$4,$5)", id(), String(name).trim(), String(email).trim().toLowerCase(), hashPassword(password), now());
+      });
+    } catch (error) {
+      if (error.message === "bootstrap-disabled" || error.code === "23505") return res.status(403).json({ error: "Administrator setup is unavailable." });
+      throw error;
+    }
+    res.status(201).json({ ok: true });
+  });
   app.use("/api", requireAuth);
+  app.post("/api/auth/password", passwordLimit, async (req, res) => {
+    const currentPassword = String(req.body?.currentPassword || "");
+    const password = String(req.body?.password || "");
+    if (password.length < 10 || password.length > 256) return res.status(400).json({ error: "Password must be between 10 and 256 characters." });
+    const user = await get("SELECT password_hash FROM users WHERE id=$1", req.user.id);
+    if (!user || !verifyPassword(currentPassword, user.password_hash)) return res.status(401).json({ error: "Current password is incorrect." });
+    await db.transaction(async () => {
+      await run("UPDATE users SET password_hash=$1 WHERE id=$2", hashPassword(password), req.user.id);
+      await run("DELETE FROM sessions WHERE user_id=$1 AND token<>$2", req.user.id, req.sessionToken);
+    });
+    res.json({ ok: true });
+  });
   app.get("/api/organization", async (req, res) => {
     const teamIds = await getManagedTeamIds(req.user);
     const teams = teamIds.length ? await all(`SELECT teams.id,teams.name,teams.department_id,departments.name AS department_name
@@ -540,6 +589,7 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     res.status(201).json(await get("SELECT * FROM projects WHERE id=$1", projectId));
   });
   app.post("/api/brief-plans/generate", requireRole("admin", "team_lead"), async (req, res) => {
+    if (hostedDemo) return res.status(503).json({ error: "Create from brief is available only in local development because it requires your local Ollama server." });
     const teamId = typeof req.body?.teamId === "string" ? req.body.teamId : "";
     const rawProjectId = req.body?.projectId;
     if (rawProjectId !== undefined && rawProjectId !== null && typeof rawProjectId !== "string") {
@@ -705,6 +755,7 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     res.status(201).json(await taskRow(taskId));
   });
   app.post("/api/tasks/brief-batch", requireRole("admin", "team_lead"), async (req, res) => {
+    if (hostedDemo) return res.status(503).json({ error: "Create from brief is disabled in the hosted demo." });
     const { teamId, idempotencyKey } = req.body || {};
     const projectId = req.body?.projectId ?? null;
     if (typeof teamId !== "string" || !teamId) return res.status(400).json({ error: "Choose a team." });
@@ -1179,7 +1230,10 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     res.status(201).json(await get(`SELECT c.*,u.name AS author_name,u.role AS author_role FROM comments c
       JOIN users u ON u.id=c.author_id WHERE c.id=$1`, commentId));
   });
-  app.post("/api/tasks/:taskId/attachments", upload.array("files", 5), async (req, res) => {
+  app.post("/api/tasks/:taskId/attachments", (req, res, next) => {
+    if (hostedDemo) return res.status(503).json({ error: "Attachments are disabled in the hosted demo because file storage is not persistent." });
+    upload.array("files", 5)(req, res, next);
+  }, async (req, res) => {
     if (!(await canAccessTask(req.user, req.params.taskId))) {
       for (const file of req.files || []) unlinkSync(file.path);
       return res.status(404).json({

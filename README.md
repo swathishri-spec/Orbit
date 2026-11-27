@@ -30,6 +30,16 @@ npm run create-admin
 
 The command prompts for the administrator's name, email, and password. Password input is masked. It creates an administrator only if the users table is empty; it will not change existing database records. After creation, use that email and password on the sign-in page.
 
+## Hosted demo (Render + Neon)
+
+Use one Render Node Web Service. Set the build command to `npm ci --include=dev && npm run build` and the start command to `npm start`. Node is pinned to 22.12.x through `.nvmrc` and `package.json`. The Express server listens on `0.0.0.0` and Render's assigned `PORT`, serves `dist`, and falls back to `index.html` for non-API GET requests.
+
+Render deployments must set `NODE_ENV=production` and `HOSTED_DEMO=true`; startup fails before connecting to PostgreSQL if either is missing. Set `DATABASE_URL` to the Neon connection URL with `sslmode=verify-full`. Do not set `NODE_TLS_REJECT_UNAUTHORIZED=0` or use `sslmode=no-verify`.
+
+To create the first admin without a Render shell, temporarily set a random `INITIAL_ADMIN_TOKEN` with at least 32 characters. Make one HTTPS `POST /api/bootstrap/admin` request with the token in the `X-Orbit-Bootstrap-Token` header and `name`, `email`, and `password` in the JSON body. It works only when the database has no users, is rate limited, and serializes concurrent attempts. Remove `INITIAL_ADMIN_TOKEN` as soon as the account is created.
+
+Hosted-demo mode intentionally disables attachments (Render local files are not persistent) and Create from brief (it requires local Ollama). Both remain available locally. See `DOCUMENTATION.md` for exact setup steps and the required variable names.
+
 ## Workflow and permissions
 
 - Administrators manage departments, teams, Team Leads, employee accounts, reporting relationships, and the task workflow.
