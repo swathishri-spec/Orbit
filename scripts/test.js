@@ -20,4 +20,4 @@ if (!safe) {
   console.log("Skipping database integration tests: DATABASE_URL and TEST_DATABASE_URL must both be set and identify separate databases.");
   process.exit(0);
 }
-run(["--test", "tests/workflow.test.js"], { ...process.env, DATABASE_URL: testUrl, TEST_DATABASE_URL: testUrl });
+run(["--test", "tests/bootstrap.test.js", "tests/workflow.test.js"], { ...process.env, DATABASE_URL: testUrl, TEST_DATABASE_URL: testUrl });

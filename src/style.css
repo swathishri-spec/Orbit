@@ -2367,3 +2367,7 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
   .brief-subtask-editor { grid-template-columns: minmax(0,1fr); }
   .brief-plan-actions { position: sticky; bottom: 0; background: var(--rust-panel); }
 }
+
+.login-setup-link { display: block; width: 100%; margin-top: 15px; border: 0; background: transparent; color: var(--rust-soft); font-size: 11px; font-weight: 600; cursor: pointer; }
+.login-setup-link:disabled { cursor: wait; opacity: .65; }
+.password-rule { display: block; margin-top: -2px; color: var(--rust-muted); font-size: 9px; font-weight: 400; }

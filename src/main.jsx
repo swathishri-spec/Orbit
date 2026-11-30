@@ -41,6 +41,9 @@ function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authScreen, setAuthScreen] = useState("login");
+  const [setupAvailable, setSetupAvailable] = useState(false);
+  const [setupSuccess, setSetupSuccess] = useState("");
   const [page, setPage] = useState("Overview");
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -88,6 +91,16 @@ function App() {
   useEffect(() => {
     api("/auth/me").then(setUser).catch(() => setUser(null)).finally(() => setAuthReady(true));
   }, []);
+  useEffect(() => {
+    if (!authReady || user) return undefined;
+    let active = true;
+    api("/bootstrap/status").then((status) => {
+      if (active) setSetupAvailable(status.setupAvailable === true);
+    }).catch(() => {
+      if (active) setSetupAvailable(false);
+    });
+    return () => { active = false; };
+  }, [authReady, user]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!headerMenuOpen) return undefined;
@@ -332,7 +345,12 @@ function App() {
   };
 
   if (!authReady) return <div className="loading-screen"><span className="brand-mark">o</span><p>Opening your workspace…</p></div>;
-  if (!user) return <Login onLogin={(nextUser) => { setUser(nextUser); setPage("Overview"); }} />;
+  if (!user) {
+    if (authScreen === "setup" && setupAvailable) return <WorkspaceSetup onCancel={() => setAuthScreen("login")} onComplete={() => {
+      setSetupAvailable(false); setSetupSuccess("Workspace set up - sign in with your new account."); setAuthScreen("login");
+    }} />;
+    return <Login success={setupSuccess} setupAvailable={setupAvailable} onSetup={() => { setSetupSuccess(""); setAuthScreen("setup"); }} onLogin={(nextUser) => { setUser(nextUser); setPage("Overview"); }} />;
+  }
 
   const isLead = user.role === "team_lead" || user.role === "admin";
   const nav = isLead ? ["Overview", "Tasks", "Projects", "Team", ...(user.role === "admin" ? ["Organization"] : [])] : ["Overview", "My Tasks"];
@@ -473,7 +491,7 @@ function App() {
   );
 }
 
-function Login({ onLogin }) {
+function Login({ onLogin, setupAvailable, onSetup, success }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -489,7 +507,39 @@ function Login({ onLogin }) {
     <div className="login-card"><div className="login-kicker">TEAM WORKSPACE</div><h1>Good work starts<br />with a clear plan.</h1><p>Sign in to see what your team is building.</p>
       <form onSubmit={submit}><label>Email address<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-        {error && <div className="form-error">{error}</div>}<button className="button button-primary login-button" disabled={loading}>{loading ? "Signing in…" : "Sign in"} <span>→</span></button></form>
+        {error && <div className="form-error">{error}</div>}{success && <div className="form-success">{success}</div>}<button className="button button-primary login-button" disabled={loading}>{loading ? "Signing in…" : "Sign in"} <span>→</span></button></form>
+      {setupAvailable && <button type="button" className="login-setup-link" onClick={onSetup}>Set up workspace</button>}
+    </div><div className="login-footer">A calmer way to move work forward <span>·</span> © 2026 Orbit</div></div>;
+}
+
+function WorkspaceSetup({ onCancel, onComplete }) {
+  const [setupKey, setSetupKey] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (password !== confirmation) return setError("Passwords do not match.");
+    setSending(true); setError("");
+    try {
+      await api("/bootstrap/admin", { method: "POST", headers: { "X-Orbit-Bootstrap-Token": setupKey }, body: JSON.stringify({ name, email, password }) });
+      setSetupKey(""); setPassword(""); setConfirmation("");
+      onComplete();
+    } catch (reason) { setError(reason.message === "Administrator setup is unavailable." ? "The setup key is incorrect." : reason.message); }
+    finally { setSending(false); }
+  };
+  return <div className="login-page"><div className="login-brand brand"><span className="brand-mark">o</span><span>orbit<span className="brand-dot">.</span></span></div>
+    <div className="login-card"><div className="login-kicker">WORKSPACE SETUP</div><h1>Set up your<br />workspace.</h1><p>Create the first administrator account.</p>
+      <form onSubmit={submit}><label>Setup key<input type="password" autoComplete="off" value={setupKey} onChange={(event) => setSetupKey(event.target.value)} required /></label>
+        <label>Full name<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <label>Email address<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+        <label>Password<input type="password" autoComplete="new-password" minLength="10" maxLength="256" value={password} onChange={(event) => setPassword(event.target.value)} required /><small className="password-rule">Use 10-256 characters.</small></label>
+        <label>Confirm password<input type="password" autoComplete="new-password" minLength="10" maxLength="256" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required /></label>
+        {error && <div className="form-error">{error}</div>}<button className="button button-primary login-button" disabled={sending}>{sending ? "Setting up…" : "Set up workspace"} <span>→</span></button></form>
+      <button type="button" className="login-setup-link" onClick={onCancel} disabled={sending}>Back to sign in</button>
     </div><div className="login-footer">A calmer way to move work forward <span>·</span> © 2026 Orbit</div></div>;
 }
 

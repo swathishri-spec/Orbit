@@ -281,7 +281,9 @@ Do not set `NODE_TLS_REJECT_UNAUTHORIZED=0`, an SSL `rejectUnauthorized: false` 
 2. In Render, choose **New → Web Service**, connect that repository, select the Node runtime and Free plan, and enter the settings above.
 3. Add all required environment variables before the first deploy. Do not add `TEST_DATABASE_URL`, demo passwords, or Ollama settings.
 4. Deploy. Check `GET /api/health` and open the Render URL. Refresh a non-root application page after signing in to verify SPA routing.
-5. Create a first admin once, over HTTPS, without placing the token in a URL:
+5. Create a first admin once. On the hosted sign-in screen, **Set up workspace** appears only while the database has no users and `INITIAL_ADMIN_TOKEN` is configured. Enter the setup key, name, email, and a 10-256-character password. The key is sent only in the request header and is never stored by the browser.
+
+   Alternatively, create the first admin over HTTPS from PowerShell, without placing the token in a URL:
 
    ```powershell
    $headers = @{ "X-Orbit-Bootstrap-Token" = $env:INITIAL_ADMIN_TOKEN }
@@ -291,7 +293,7 @@ Do not set `NODE_TLS_REJECT_UNAUTHORIZED=0`, an SSL `rejectUnauthorized: false` 
 
    Set those PowerShell environment variables in the current terminal rather than writing their values into a command history or source file. The endpoint is unavailable unless the temporary token is configured and the `users` table is empty. It takes an advisory lock, so concurrent requests cannot make two first administrators.
 
-6. Remove `INITIAL_ADMIN_TOKEN` in Render immediately after receiving `{ "ok": true }`, then redeploy or restart. Sign in normally.
+6. Remove `INITIAL_ADMIN_TOKEN` in Render immediately after receiving `{ "ok": true }`, then redeploy or restart. The setup link automatically disappears after an account exists; sign in normally.
 
 ### Hosted-demo behavior and account recovery
 

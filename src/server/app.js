@@ -343,6 +343,12 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
   const loginLimit = limitRequests({ scope: "login", max: 8, windowMs: 15 * 60 * 1000, account: (req) => req.body?.email });
   const passwordLimit = limitRequests({ scope: "password", max: 6, windowMs: 15 * 60 * 1000 });
   const bootstrapLimit = limitRequests({ scope: "bootstrap", max: 5, windowMs: 60 * 60 * 1000 });
+  app.get("/api/bootstrap/status", async (_req, res) => {
+    const configuredToken = process.env.INITIAL_ADMIN_TOKEN || "";
+    const hasUsers = Boolean(await get("SELECT 1 FROM users LIMIT 1"));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ setupAvailable: configuredToken.length >= 32 && !hasUsers });
+  });
   app.post("/api/auth/login", loginLimit, async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
@@ -387,7 +393,9 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
     const tokenMatches = configuredToken.length >= 32 && bootstrapToken.length === configuredToken.length
       && timingSafeEqual(Buffer.from(bootstrapToken), Buffer.from(configuredToken));
     const { name, email, password } = req.body || {};
-    if (!tokenMatches || !String(name || "").trim() || !String(email || "").trim() || String(password || "").length < 10 || String(password).length > 256) return res.status(403).json({ error: "Administrator setup is unavailable." });
+    if (!tokenMatches) return res.status(403).json({ error: "Administrator setup is unavailable." });
+    if (!String(name || "").trim() || !String(email || "").trim()) return res.status(400).json({ error: "Name and email are required." });
+    if (String(password || "").length < 10 || String(password).length > 256) return res.status(400).json({ error: "Password must be between 10 and 256 characters." });
     try {
       await db.transaction(async () => {
         await run("SELECT pg_advisory_xact_lock(hashtext($1))", "orbit-initial-admin");
@@ -395,7 +403,7 @@ export function createApp({ planBrief = generateBriefTaskPlan } = {}) {
         await run("INSERT INTO users (id,name,email,role,password_hash,created_at) VALUES ($1,$2,$3,'admin',$4,$5)", id(), String(name).trim(), String(email).trim().toLowerCase(), hashPassword(password), now());
       });
     } catch (error) {
-      if (error.message === "bootstrap-disabled" || error.code === "23505") return res.status(403).json({ error: "Administrator setup is unavailable." });
+      if (error.message === "bootstrap-disabled" || error.code === "23505") return res.status(409).json({ error: "Workspace setup has already been completed." });
       throw error;
     }
     res.status(201).json({ ok: true });
